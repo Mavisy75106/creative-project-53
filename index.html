@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Code Graph Explorer — Visualize Code Knowledge</title>
+<style>
+:root {
+  --bg: #0a0e17;
+  --surface: #111827;
+  --border: #1e293b;
+  --text: #e2e8f0;
+  --text-dim: #94a3b8;
+  --accent: #38bdf8;
+  --accent-glow: rgba(56,189,248,0.15);
+  --file: #a78bfa;
+  --func: #34d399;
+  --class: #f472b6;
+  --var: #fbbf24;
+  --import: #fb923c;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; background:var(--bg); color:var(--text); overflow:hidden; font-family:'SF Mono','Fira Code','Cascadia Code',monospace; }
+#app { width:100%; height:100%; position:relative; }
+canvas { display:block; width:100%; height:100%; }
+
+/* Header */
+#header {
+  position:absolute; top:0; left:0; right:0; z-index:10;
+  display:flex; align-items:center; justify-content:space-between;
+  padding:12px 20px;
+  background:linear-gradient(180deg, rgba(10,14,23,0.95) 0%, rgba(10,14,23,0) 100%);
+  pointer-events:none;
+}
+#header > * { pointer-events:auto; }
+#logo { display:flex; align-items:center; gap:8px; }
+#logo svg { width:28px; height:28px; }
+#logo span { font-size:15px; font-weight:600; letter-spacing:-0.02em; }
+#logo .sub { font-size:11px; color:var(--text-dim); font-weight:400; margin-left:4px; }
+
+/* Filter chips */
+#filters { display:flex; gap:6px; flex-wrap:wrap; max-width:400px; }
+.filter-chip {
+  padding:4px 10px; border-radius:20px; font-size:11px; font-weight:500;
+  background:var(--surface); border:1px solid var(--border); color:var(--text-dim);
+  cursor:pointer; transition:all 0.2s; user-select:none;
+  display:flex; align-items:center; gap:5px;
+}
+.filter-chip:hover { border-color:var(--text-dim); color:var(--text); }
+.filter-chip.active { border-color:currentColor; background:color-mix(in srgb, currentColor 12%, transparent); color:var(--text); }
+.filter-dot { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+
+/* Detail panel */
+#detail {
+  position:absolute; top:60px; right:20px; z-index:10;
+  width:320px; max-height:calc(100vh - 80px); overflow-y:auto;
+  background:var(--surface); border:1px solid var(--border); border-radius:12px;
+  padding:16px; display:none;
+  backdrop-filter:blur(12px);
+  box-shadow:0 20px 60px rgba(0,0,0,0.4);
+}
+#detail.show { display:block; animation:panelIn 0.25s ease; }
+@keyframes panelIn { from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)} }
+#detail h3 { font-size:14px; font-weight:600; margin-bottom:12px; display:flex; align-items:center; gap:8px; }
+#detail .type-badge {
+  font-size:10px; padding:2px 8px; border-radius:10px; font-weight:500;
+}
+#detail .path { font-size:11px; color:var(--text-dim); margin-bottom:12px; word-break:break-all; }
+#detail .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
+#detail .stat { background:rgba(255,255,255,0.03); padding:8px; border-radius:8px; }
+#detail .stat .label { font-size:10px; color:var(--text-dim); margin-bottom:2px; }
+#detail .stat .value { font-size:16px; font-weight:700; }
+#detail .connections { margin-top:12px; }
+#detail .connections h4 { font-size:11px; color:var(--text-dim); margin-bottom:6px; text-transform:uppercase; letter-spacing:0.05em; }
+#detail .conn-item {
+  display:flex; align-items:center; gap:6px; padding:4px 0; font-size:12px;
+}
+#detail .conn-arrow { color:var(--text-dim); font-size:10px; }
+#detail .close-btn {
+  position:absolute; top:8px; right:8px; width:24px; height:24px;
+  background:var(--surface); border:1px solid var(--border); border-radius:6px;
+  color:var(--text-dim); cursor:pointer; display:flex; align-items:center; justify-content:center;
+  font-size:14px;
+}
+
+/* Controls hint */
+#controls-hint {
+  position:absolute; bottom:16px; left:50%; transform:translateX(-50%); z-index:10;
+  display:flex; gap:12px; padding:8px 16px;
+  background:rgba(17,24,39,0.8); border:1px solid var(--border); border-radius:8px;
+  font-size:11px; color:var(--text-dim);
+  backdrop-filter:blur(8px);
+}
+#controls-hint span { white-space:nowrap; }
+kbd {
+  background:rgba(255,255,255,0.08); padding:1px 5px; border-radius:4px;
+  font-family:inherit; font-size:10px; border:1px solid var(--border);
+}
+
+/* Legend */
+#legend {
+  position:absolute; bottom:16px; left:16px; z-index:10;
+  display:flex; gap:12px; padding:8px 12px;
+  background:rgba(17,24,39,0.8); border:1px solid var(--border); border-radius:8px;
+  font-size:11px; backdrop-filter:blur(8px);
+}
+.legend-item { display:flex; align-items:center; gap:5px; }
+.legend-dot { width:8px; height:8px; border-radius:50%; }
+
+/* Search */
+#search-box {
+  position:absolute; top:60px; left:20px; z-index:10; width:240px;
+}
+#search-input {
+  width:100%; padding:8px 12px; background:var(--surface); border:1px solid var(--border);
+  border-radius:8px; color:var(--text); font-family:inherit; font-size:12px;
+  outline:none;
+}
+#search-input:focus { border-color:var(--accent); }
+#search-input::placeholder { color:var(--text-dim); }
+#search-results {
+  position:absolute; top:100%; left:0; right:0; margin-top:4px;
+  background:var(--surface); border:1px solid var(--border); border-radius:8px;
+  max-height:200px; overflow-y:auto; display:none;
+}
+#search-results.show { display:block; }
+.search-item {
+  padding:6px 10px; font-size:11px; cursor:pointer; display:flex; align-items:center; gap:6px;
+  border-bottom:1px solid var(--border);
+}
+.search-item:last-child { border:none; }
+.search-item:hover { background:rgba(255,255,255,0.03); }
+
+/* Zoom indicator */
+#zoom-indicator {
+  position:absolute; bottom:16px; right:16px; z-index:10;
+  padding:6px 10px; background:rgba(17,24,39,0.8); border:1px solid var(--border);
+  border-radius:6px; font-size:11px; color:var(--text-dim);
+  backdrop-filter:blur(8px);
+}
+
+/* Complexity slider */
+#complexity-control {
+  position:absolute; top:60px; left:50%; transform:translateX(-50%); z-index:10;
+  display:flex; align-items:center; gap:10px; padding:6px 14px;
+  background:rgba(17,24,39,0.85); border:1px solid var(--border); border-radius:8px;
+  backdrop-filter:blur(8px); font-size:11px;
+}
+#complexity-control label { color:var(--text-dim); }
+#complexity-slider {
+  -webkit-appearance:none; width:140px; height:4px; background:var(--border);
+  border-radius:2px; outline:none;
+}
+#complexity-slider::-webkit-slider-thumb {
+  -webkit-appearance:none; width:14px; height:14px; border-radius:50%;
+  background:var(--accent); cursor:pointer; border:2px solid var(--bg);
+}
+#complexity-val { color:var(--accent); font-weight:600; min-width:24px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="canvas"></canvas>
+
+  <div id="header">
+    <div id="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round">
+        <circle cx="12" cy="12" r="3"/><circle cx="4" cy="6" r="2"/><circle cx="20" cy="6" r="2"/>
+        <circle cx="4" cy="18" r="2"/><circle cx="20" cy="18" r="2"/>
+        <line x1="9" y1="10" x2="6" y2="7"/><line x1="15" y1="10" x2="18" y2="7"/>
+        <line x1="9" y1="14" x2="6" y2="17"/><line x1="15" y1="14" x2="18" y2="17"/>
+        <line x1="12" y1="9" x2="9" y2="7"/><line x1="12" y1="15" x2="9" y2="17"/>
+      </svg>
+      <span>Code Graph Explorer</span>
+      <span class="sub">v1.0</span>
+    </div>
+    <div id="filters"></div>
+  </div>
+
+  <div id="search-box">
+    <input type="text" id="search-input" placeholder="Search nodes..." autocomplete="off">
+    <div id="search-results"></div>
+  </div>
+
+  <div id="complexity-control">
+    <label>Graph Complexity</label>
+    <input type="range" id="complexity-slider" min="3" max="8" value="5" step="1">
+    <span id="complexity-val">5</span>
+  </div>
+
+  <div id="detail"></div>
+
+  <div id="legend"></div>
+
+  <div id="controls-hint">
+    <span><kbd>Click</kbd> inspect node</span>
+    <span><kbd>Drag</kbd> pan</span>
+    <span><kbd>Scroll</kbd> zoom</span>
+    <span><kbd>Esc</kbd> close panel</span>
+  </div>
+
+  <div id="zoom-indicator">100%</div>
+</div>
+
+<script>
+// ============================================================
+// Code Graph Explorer — Interactive 3D Code Visualization
+// Inspired by CodeGraph (GitHub Trending: +4,222 stars/day)
+// ============================================================
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+
+// --- Seeded PRNG ---
+function mulberry32(a) {
+  return function() {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// --- Types & Colors ---
+const TYPES = {
+  file:   { label:'File', color:'#a78bfa', emoji:'📄' },
+  func:   { label:'Function', color:'#34d399', emoji:'⚙️' },
+  class:  { label:'Class', color:'#f472b6', emoji:'🏗️' },
+  variable:{ label:'Variable', color:'#fbbf24', emoji:'📦' },
+  import: { label:'Import', color:'#fb923c', emoji:'🔗' },
+  module: { label:'Module', color:'#38bdf8', emoji:'📦' },
+};
+const TYPE_KEYS = Object.keys(TYPES);
+
+// --- Mock Codebase Data ---
+function generateCodebase(rng, complexity) {
+  const nodes = [];
+  const edges = [];
+  const nodeId = (id) => `${id}`;
+  let nid = 0;
+
+  const files = [
+    'main.py', 'app.py', 'server.py', 'config.py', 'models/user.py',
+    'models/product.py', 'routes/auth.py', 'routes/items.py', 'routes/search.py',
+    'utils/helpers.py', 'utils/logger.py', 'utils/auth.py',
+    'services/db.py', 'services/cache.py', 'services/notify.py',
+    'middleware/cors.py', 'middleware/rate_limit.py', 'middleware/auth.py',
+    'tests/test_auth.py', 'tests/test_items.py', 'tests/conftest.py',
+    'api/openapi.yaml', 'scripts/deploy.sh', 'docs/architecture.md'
+  ];
+
+  const funcNames = [
+    'handle_request', 'authenticate', 'authorize', 'fetch_data',
+    'render_template', 'process_payment', 'send_email', 'validate_input',
+    'create_index', 'delete_cache', 'connect_db', 'query_data',
+    'format_response', 'parse_headers', 'compress_body', 'encrypt_token',
+    'hash_password', 'generate_id', 'retry_call', 'timeout_handler'
+  ];
+
+  const classNames = [
+    'UserController', 'ProductCatalog', 'AuthManager', 'DatabasePool',
+    'CacheStore', 'EventBus', 'RateLimiter', 'RequestRouter',
+    'ResponseBuilder', 'ErrorHandler', 'ConfigLoader', 'MetricsCollector'
+  ];
+
+  // Create file nodes
+  files.forEach(f => {
+    nodes.push({
+      id: nid++, type:'file', label:f,
+      x: (rng()-0.5)*1600, y: (rng()-0.5)*900, z: (rng()-0.5)*200,
+      vx:0, vy:0, vz:0, connections:0,
+      codeLines: Math.floor(rng()*500)+20,
+      path: f
+    });
+  });
+
+  // Create function nodes (2 per file, limited)
+  let fi = 0;
+  files.forEach(f => {
+    const count = complexity > 5 ? 2 : 1;
+    for(let i=0;i<count;i++){
+      const name = funcNames[(fi+nodes.length)%funcNames.length];
+      const node = {
+        id: nid++, type:'func', label:name,
+        x:(rng()-0.5)*1600, y:(rng()-0.5)*900, z:(rng()-0.5)*200,
+        vx:0, vy:0, vz:0, connections:0,
+        codeLines:Math.floor(rng()*200)+10,
+        path:`${f} → ${name}()`
+      };
+      nodes.push(node);
+      edges.push({ from:nid-1, to:nid-(count>1?1:0), type:'contains', strength:0.8 });
+      fi++;
+    }
+  });
+
+  // Create class nodes (limited)
+  classNames.forEach(c => {
+    const node = {
+      id: nid++, type:'class', label:c,
+      x:(rng()-0.5)*1600, y:(rng()-0.5)*900, z:(rng()-0.5)*200,
+      vx:0, vy:0, vz:0, connections:0,
+      codeLines:Math.floor(rng()*300)+50,
+      path:`${c}`
+    };
+    nodes.push(node);
+    // Connect to relevant files
+    const targetFile = Math.floor(rng()*files.length);
+    edges.push({ from:nid-1, to:targetFile, type:'used_in', strength:0.6 });
+    // Connect to function nodes
+    const connCount = Math.floor(rng()*4)+1;
+    for(let i=0;i<connCount;i++){
+      const targetFunc = Math.floor(rng()*files.length*2) + files.length;
+      edges.push({ from:nid-1, to:targetFunc, type:'calls', strength:0.7 });
+    }
+  });
+
+  // Create variable nodes
+  for(let i=0;i<10;i++){
+    const node = {
+      id: nid++, type:'variable', label:`cfg_${i}`,
+      x:(rng()-0.5)*1600, y:(rng()-0.5)*900, z:(rng()-0.5)*200,
+      vx:0, vy:0, vz:0, connections:0,
+      codeLines:Math.floor(rng()*20)+1,
+      path:`config.py`
+    };
+    nodes.push(node);
+  }
+
+  // Create import nodes
+  const importSources = ['os','sys','json','requests','numpy','torch','fastapi','sqlalchemy','redis','celery'];
+  importSources.forEach((src,i) => {
+    const node = {
+      id: nid++, type:'import', label:src,
+      x:(rng()-0.5)*1600, y:(rng()-0.5)*900, z:(rng()-0.5)*200,
+      vx:0, vy:0, vz:0, connections:0,
+      codeLines:1,
+      path:`import ${src}`
+    };
+    nodes.push(node);
+    const targetFile = Math.floor(rng()*files.length);
+    edges.push({ from:nid-1, to:targetFile, type:'imports', strength:0.4 });
+  });
+
+  // Additional random edges for density
+  for(let i=0;i<edges.length*2;i++){
+    const a = Math.floor(rng()*nodes.length);
+    const b = Math.floor(rng()*nodes.length);
+    if(a!==b && !edges.find(e=>(e.from===a&&e.to===b)||(e.from===b&&e.to===a))){
+      edges.push({ from:a, to:b, type:'related', strength:rng()*0.5+0.2 });
+    }
+  }
+
+  return { nodes, edges };
+}
+
+// --- 3D Camera ---
+let camera = { rotX: 0.3, rotY: 0, scale: 1, tx: 0, ty: 0 };
+let targetCamera = { rotX: 0.3, rotY: 0, scale: 1, tx: 0, ty: 0 };
+
+function project(x, y, z) {
+  // Rotate around Y
+  let cosY = Math.cos(camera.rotY), sinY = Math.sin(camera.rotY);
+  let x1 = x * cosY - z * sinY;
+  let z1 = x * sinY + z * cosY;
+  // Rotate around X
+  let cosX = Math.cos(camera.rotX), sinX = Math.sin(camera.rotX);
+  let y1 = y * cosX - z1 * sinX;
+  let z2 = y * sinX + z1 * cosX;
+
+  // Perspective
+  let perspective = 800;
+  let scale = perspective / (perspective + z2) * camera.scale;
+  return {
+    x: x1 * scale + W/2 + camera.tx,
+    y: y1 * scale + H/2 + camera.ty,
+    z: z2,
+    scale: scale
+  };
+}
+
+// --- Force-directed layout (simplified) ---
+function applyForces(nodes, edges) {
+  const repulsion = 8000;
+  const attraction = 0.005;
+  const damping = 0.85;
+  const centering = 0.0003;
+
+  for(let i=0;i<nodes.length;i++){
+    let fx=0, fy=0, fz=0;
+    // Repulsion
+    for(let j=i+1;j<nodes.length;j++){
+      let dx=nodes[i].x-nodes[j].x, dy=nodes[i].y-nodes[j].y, dz=nodes[i].z-nodes[j].z;
+      let dist=Math.sqrt(dx*dx+dy*dy+dz*dz)+1;
+      let force=repulsion/(dist*dist);
+      fx+=dx/dist*force; fy+=dy/dist*force; fz+=dz/dist*force;
+      nodes[j].fx=(nodes[j].fx||0)+dx/dist*force;
+      nodes[j].fy=(nodes[j].fy||0)+dy/dist*force;
+      nodes[j].fz=(nodes[j].fz||0)+dz/dist*force;
+    }
+    nodes[i].fx=(nodes[i].fx||0)+fx;
+    nodes[i].fy=(nodes[i].fy||0)+fy;
+    nodes[i].fz=(nodes[i].fz||0)+fz;
+    // Centering
+    nodes[i].fx=(nodes[i].fx||0)-nodes[i].x*centering;
+    nodes[i].fy=(nodes[i].fy||0)-nodes[i].y*centering;
+    nodes[i].fz=(nodes[i].fz||0)-nodes[i].z*centering;
+  }
+
+  // Attraction along edges
+  edges.forEach(e => {
+    let a=nodes[e.from], b=nodes[e.to];
+    let dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
+    let dist=Math.sqrt(dx*dx+dy*dy+dz*dz)+1;
+    let force=dist*attraction*e.strength;
+    a.vx+=dx/dist*force*0.1; a.vy+=dy/dist*force*0.1; a.vz+=dz/dist*force*0.1;
+    b.vx-=dx/dist*force*0.1; b.vy-=dy/dist*force*0.1; b.vz-=dz/dist*force*0.1;
+  });
+
+  // Apply velocities
+  nodes.forEach(n => {
+    let fx=n.fx||0, fy=n.fy||0, fz=n.fz||0;
+    n.vx=(n.vx||0)+fx*0.01; n.vy=(n.vy||0)+fy*0.01; n.vz=(n.vz||0)+fz*0.01;
+    n.vx*=damping; n.vy*=damping; n.vz*=damping;
+    n.x+=n.vx; n.y+=n.vy; n.z+=n.vz;
+    n.fx=0; n.fy=0; n.fz=0;
+  });
+}
+
+// --- Flow particles ---
+let particles = [];
+function spawnParticle(edge, nodes) {
+  let from=nodes[edge.from], to=nodes[edge.to];
+  particles.push({
+    edge:edge, t:0, speed:0.005+Math.random()*0.008,
+    progress:0
+  });
+}
+
+// --- Main state ---
+let graphData = null;
+let activeTypes = new Set(TYPE_KEYS);
+let hoveredNode = null;
+let selectedNode = null;
+let isDragging = false;
+let dragStart = {x:0,y:0};
+let dragCameraStart = {x:0,y:0};
+let complexity = 5;
+let time = 0;
+let flowParticles = [];
+let selectedTypes = new Set(['file','func','class','import','variable','module']);
+
+function init() {
+  resize();
+  const rng = mulberry32(42);
+  graphData = generateCodebase(rng, complexity);
+
+  // Count connections per node
+  graphData.edges.forEach(e => {
+    graphData.nodes[e.from].connections++;
+    graphData.nodes[e.to].connections++;
+  });
+
+  buildFilters();
+  buildLegend();
+  // Pre-spawn some flow particles
+  for(let i=0;i<50;i++){
+    flowParticles.push({
+      edge: graphData.edges[Math.floor(Math.random()*graphData.edges.length)],
+      t: Math.random(), speed:0.003+Math.random()*0.006
+    });
+  }
+}
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+// --- Drawing ---
+function draw() {
+  time += 0.016;
+
+  // Smooth camera
+  camera.rotX += (targetCamera.rotX - camera.rotX) * 0.1;
+  camera.rotY += (targetCamera.rotY - camera.rotY) * 0.1;
+  camera.scale += (targetCamera.scale - camera.scale) * 0.1;
+  camera.tx += (targetCamera.tx - camera.tx) * 0.1;
+  camera.ty += (targetCamera.ty - camera.ty) * 0.1;
+
+  // Force layout
+  let visibleNodes = graphData.nodes.filter(n => selectedTypes.has(n.type));
+  let nodeIds = new Set(visibleNodes.map(n=>n.id));
+  let visibleEdges = graphData.edges.filter(e => nodeIds.has(e.from) && nodeIds.has(e.to));
+  applyForces(visibleNodes, visibleEdges);
+
+  // Update zoom indicator
+  let zoomPct = Math.round(camera.scale * 100);
+  document.getElementById('zoom-indicator').textContent = `${zoomPct}%`;
+
+  // Clear
+  ctx.fillStyle = '#0a0e17';
+  ctx.fillRect(0,0,W,H);
+
+  // Draw subtle grid
+  drawGrid();
+
+  // Sort by Z for painter's algorithm
+  let projected = [];
+  visibleNodes.forEach(n => {
+    let p = project(n.x, n.y, n.z);
+    projected.push({ node:n, proj:p });
+  });
+  projected.sort((a,b) => b.proj.z - a.proj.z);
+
+  // Draw edges
+  let activeEdgeIds = new Set(visibleEdges.map(e=>`${e.from}-${e.to}`));
+  projected.forEach(({node:n, proj:p}) => {
+    graphData.edges.forEach(e => {
+      if(e.from!==n.id && e.to!==n.id) return;
+      let otherId = e.from===n.id ? e.to : e.from;
+      let other = projected.find(pp => pp.node.id === otherId);
+      if(!other) return;
+      let op = other.proj;
+      drawEdge(p, op, e, n, other.node);
+    });
+  });
+
+  // Draw flow particles
+  flowParticles.forEach(p => {
+    p.t += p.speed;
+    if(p.t > 1) p.t -= 1;
+    let edge = graphData.edges[p.edge];
+    if(!edge) return;
+    let from = projected.find(pp => pp.node.id === edge.from);
+    let to = projected.find(pp => pp.node.id === edge.to);
+    if(!from || !to) return;
+    let t = p.t;
+    let x = from.proj.x + (to.proj.x - from.proj.x) * t;
+    let y = from.proj.y + (to.proj.y - from.proj.y) * t;
+    let sz = 2 * from.proj.scale;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(sz, 0.5), 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(56,189,248,0.8)';
+    ctx.fill();
+  });
+
+  // Draw nodes
+  projected.forEach(({node:n, proj:p}) => {
+    if(p.proj && p.proj.scale < 0.1) return;
+    drawNode(n, p);
+  });
+
+  // Highlight connections of hovered/selected node
+  if(hoveredNode || selectedNode) {
+    let target = hoveredNode || selectedNode;
+    let connectedIds = new Set();
+    graphData.edges.forEach(e => {
+      if(e.from === target.id) connectedIds.add(e.to);
+      if(e.to === target.id) connectedIds.add(e.from);
+    });
+    connectedIds.add(target.id);
+    // Redraw highlighted nodes brighter
+    projected.forEach(({node:n, proj:p}) => {
+      if(!connectedIds.has(n.id)) return;
+      drawNodeHighlight(n, p);
+    });
+  }
+
+  requestAnimationFrame(draw);
+}
+
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(255,255,255,0.02)';
+  ctx.lineWidth = 0.5;
+  let gridSize = 100;
+  for(let x=0;x<W;x+=gridSize) {
+    ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke();
+  }
+  for(let y=0;y<H;y+=gridSize) {
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke();
+  }
+}
+
+function drawEdge(p1, p2, edge, n1, n2) {
+  let alpha = 0.12 + edge.strength * 0.15;
+  let dash = edge.type === 'import' ? [4,4] : [];
+  ctx.beginPath();
+  ctx.setLineDash(dash);
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.strokeStyle = `rgba(56,189,248,${alpha})`;
+  ctx.lineWidth = edge.strength * 1.5;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Arrow
+  if(edge.type === 'calls' || edge.type === 'imports' || edge.type === 'contains') {
+    let dx=p2.x-p1.x, dy=p2.y-p1.y;
+    let len=Math.sqrt(dx*dx+dy*dy);
+    if(len>20) {
+      let ux=dx/len, uy=dy/len;
+      let ax=p2.x-ux*12, ay=p2.y-uy*12;
+      ctx.beginPath();
+      ctx.moveTo(ax,ay);
+      ctx.lineTo(ax-ux*8-uy*4, ay-uy*8+ux*4);
+      ctx.lineTo(ax-ux*8+uy*4, ay-uy*8-ux*4);
+      ctx.closePath();
+      ctx.fillStyle=`rgba(56,189,248,${alpha})`;
+      ctx.fill();
+    }
+  }
+}
+
+function drawNode(node, proj) {
+  let color = TYPES[node.type].color;
+  let size = (node.type === 'file' ? 8 : 5) * proj.scale;
+
+  // Glow
+  let isHighlighted = hoveredNode && (node === hoveredNode || isConnected(node, hoveredNode));
+  let isDimmed = hoveredNode && !isConnected(node, hoveredNode) && node !== hoveredNode;
+
+  if(isHighlighted) {
+    ctx.beginPath();
+    ctx.arc(proj.x, proj.y, size*3, 0, Math.PI*2);
+    ctx.fillStyle = color.replace(')', ',0.2)').replace('rgb','rgba');
+    ctx.fill();
+  }
+
+  // Node body
+  ctx.beginPath();
+  ctx.arc(proj.x, proj.y, Math.max(size, 3), 0, Math.PI*2);
+  ctx.fillStyle = isDimmed ? 'rgba(255,255,255,0.08)' : color;
+  ctx.globalAlpha = isDimmed ? 0.3 : 1;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Border
+  ctx.beginPath();
+  ctx.arc(proj.x, proj.y, Math.max(size, 3), 0, Math.PI*2);
+  ctx.strokeStyle = isHighlighted ? '#fff' : `rgba(255,255,255,0.15)`;
+  ctx.lineWidth = isHighlighted ? 2 : 0.5;
+  ctx.stroke();
+
+  // Label (only for larger nodes or when zoomed in)
+  if(size > 4 && proj.scale > 0.3) {
+    ctx.fillStyle = `rgba(255,255,255,${isDimmed ? 0.2 : 0.7})`;
+    ctx.font = `${Math.max(8, Math.round(10*proj.scale))}px 'SF Mono','Fira Code',monospace`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    let label = node.label.length > 20 ? node.label.slice(0,18)+'...' : node.label;
+    ctx.fillText(label, proj.x + size + 6, proj.y);
+  }
+
+  // Type indicator dot
+  if(size > 6) {
+    ctx.beginPath();
+    ctx.arc(proj.x, proj.y, Math.max(size-1, 2), 0, Math.PI*2);
+    ctx.fillStyle = isDimmed ? 'rgba(255,255,255,0.1)' : '#0a0e17';
+    ctx.fill();
+  }
+}
+
+function drawNodeHighlight(node, proj) {
+  let color = TYPES[node.type].color;
+  let size = (node.type === 'file' ? 8 : 5) * proj.scale * 1.5;
+
+  // Outer ring
+  ctx.beginPath();
+  ctx.arc(proj.x, proj.y, size*1.8, 0, Math.PI*2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.3 + Math.sin(time*3)*0.15;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function isConnected(a, b) {
+  return graphData.edges.some(e => (e.from===a.id&&e.to===b.id)||(e.from===b.id&&e.to===a.id));
+}
+
+// --- Interaction ---
+function getNodeAt(mx, my) {
+  if(!graphData) return null;
+  let visibleNodes = graphData.nodes.filter(n => selectedTypes.has(n.type));
+  let closest = null;
+  let minDist = 20;
+  visibleNodes.forEach(n => {
+    let p = project(n.x, n.y, n.z);
+    let d = Math.sqrt((mx-p.x)**2+(my-p.y)**2);
+    if(d < minDist) { minDist = d; closest = n; }
+  });
+  return closest;
+}
+
+canvas.addEventListener('mousedown', e => {
+  if(e.button === 0) {
+    let node = getNodeAt(e.clientX, e.clientY);
+    if(node) {
+      selectedNode = node;
+      showDetail(node);
+      isDragging = true;
+      dragStart = {x:e.clientX, y:e.clientY};
+      dragCameraStart = {x:targetCamera.tx, y:targetCamera.ty};
+    } else {
+      isDragging = true;
+      dragStart = {x:e.clientX, y:e.clientY};
+      dragCameraStart = {x:targetCamera.tx, y:targetCamera.ty};
+    }
+  }
+});
+
+canvas.addEventListener('mousemove', e => {
+  if(isDragging) {
+    let dx = e.clientX - dragStart.x;
+    let dy = e.clientY - dragStart.y;
+    targetCamera.tx = dragCameraStart.x + dx;
+    targetCamera.ty = dragCameraStart.y + dy;
+    if(selectedNode) return; // don't hover while dragging after select
+    hoveredNode = getNodeAt(e.clientX, e.clientY);
+    canvas.style.cursor = hoveredNode ? 'pointer' : 'grab';
+    // Update search highlight
+    if(hoveredNode) highlightSearch(hoveredNode);
+    else clearSearchHighlight();
+  } else {
+    let node = getNodeAt(e.clientX, e.clientY);
+    hoveredNode = node;
+    canvas.style.cursor = node ? 'pointer' : 'default';
+    if(node) highlightSearch(node);
+    else clearSearchHighlight();
+  }
+});
+
+canvas.addEventListener('mouseup', () => { isDragging = false; });
+canvas.addEventListener('mouseleave', () => { hoveredNode = null; isDragging = false; });
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  let factor = e.deltaY > 0 ? 0.9 : 1.1;
+  targetCamera.scale = Math.max(0.2, Math.min(5, targetCamera.scale * factor));
+}, {passive: false});
+
+// Touch support
+let lastTouchDist = 0;
+canvas.addEventListener('touchstart', e => {
+  if(e.touches.length === 1) {
+    isDragging = true;
+    dragStart = {x:e.touches[0].clientX, y:e.touches[0].clientY};
+    dragCameraStart = {x:targetCamera.tx, y:targetCamera.ty};
+  }
+  if(e.touches.length === 2) {
+    let dx=e.touches[0].clientX-e.touches[1].clientX;
+    let dy=e.touches[0].clientY-e.touches[1].clientY;
+    lastTouchDist=Math.sqrt(dx*dx+dy*dy);
+  }
+}, {passive:false});
+
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if(e.touches.length === 1 && isDragging) {
+    let dx=e.touches[0].clientX-dragStart.x;
+    let dy=e.touches[0].clientY-dragStart.y;
+    targetCamera.tx=dragCameraStart.x+dx;
+    targetCamera.ty=dragCameraStart.y+dy;
+  }
+  if(e.touches.length === 2) {
+    let dx=e.touches[0].clientX-e.touches[1].clientX;
+    let dy=e.touches[0].clientY-e.touches[1].clientY;
+    let dist=Math.sqrt(dx*dx+dy*dy);
+    if(lastTouchDist>0) {
+      let factor=dist/lastTouchDist;
+      targetCamera.scale=Math.max(0.2,Math.min(5,targetCamera.scale*factor));
+    }
+    lastTouchDist=dist;
+  }
+}, {passive:false});
+
+canvas.addEventListener('touchend', () => { isDragging=false; });
+
+// Keyboard
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape') {
+    selectedNode = null;
+    hideDetail();
+  }
+});
+
+// --- UI Components ---
+function buildFilters() {
+  let container = document.getElementById('filters');
+  container.innerHTML = '';
+  TYPE_KEYS.forEach(key => {
+    let chip = document.createElement('div');
+    chip.className = 'filter-chip active';
+    chip.style.color = TYPES[key].color;
+    chip.dataset.type = key;
+    chip.innerHTML = `<span class="filter-dot" style="background:${TYPES[key].color}"></span>${TYPES[key].label}`;
+    chip.addEventListener('click', () => {
+      if(selectedTypes.has(key)) {
+        selectedTypes.delete(key);
+        chip.classList.remove('active');
+      } else {
+        selectedTypes.add(key);
+        chip.classList.add('active');
+      }
+    });
+    container.appendChild(chip);
+  });
+}
+
+function buildLegend() {
+  let container = document.getElementById('legend');
+  container.innerHTML = '';
+  TYPE_KEYS.forEach(key => {
+    let item = document.createElement('div');
+    item.className = 'legend-item';
+    item.innerHTML = `<span class="legend-dot" style="background:${TYPES[key].color}"></span>${TYPES[key].label}`;
+    container.appendChild(item);
+  });
+}
+
+function showDetail(node) {
+  let panel = document.getElementById('detail');
+  let typeInfo = TYPES[node.type];
+  let connections = graphData.edges.filter(e => e.from===node.id || e.to===node.id);
+
+  let html = `
+    <button class="close-btn" onclick="hideDetail()">✕</button>
+    <h3><span style="color:${typeInfo.color}">●</span> ${node.label}</h3>
+    <span class="type-badge" style="background:${typeInfo.color}22;color:${typeInfo.color};border:1px solid ${typeInfo.color}44">${typeInfo.label}</span>
+    <div class="path">${node.path}</div>
+    <div class="stats">
+      <div class="stat"><div class="label">Code Lines</div><div class="value" style="color:${typeInfo.color}">${node.codeLines}</div></div>
+      <div class="stat"><div class="label">Connections</div><div class="value">${connections.length}</div></div>
+    </div>
+    <div class="connections">
+      <h4>Connections (${connections.length})</h4>
+  `;
+
+  connections.slice(0, 8).forEach(e => {
+    let otherId = e.from === node.id ? e.to : e.from;
+    let other = graphData.nodes[otherId];
+    if(!other) return;
+    let otherInfo = TYPES[other.type];
+    let arrow = e.from === node.id ? '→' : '←';
+    html += `<div class="conn-item">
+      <span style="color:${otherInfo.color}">●</span>
+      <span>${other.label}</span>
+      <span class="conn-arrow">${arrow}</span>
+      <span style="color:var(--text-dim);font-size:10px">${e.type}</span>
+    </div>`;
+  });
+
+  if(connections.length > 8) {
+    html += `<div style="font-size:10px;color:var(--text-dim);margin-top:6px">... and ${connections.length-8} more</div>`;
+  }
+
+  panel.innerHTML = html;
+  panel.classList.add('show');
+}
+
+function hideDetail() {
+  selectedNode = null;
+  document.getElementById('detail').classList.remove('show');
+}
+
+// --- Search ---
+let searchInput = document.getElementById('search-input');
+let searchResults = document.getElementById('search-results');
+
+searchInput.addEventListener('input', () => {
+  let q = searchInput.value.toLowerCase().trim();
+  if(!q || !graphData) { searchResults.classList.remove('show'); return; }
+
+  let matches = graphData.nodes.filter(n =>
+    selectedTypes.has(n.type) && n.label.toLowerCase().includes(q)
+  ).slice(0, 10);
+
+  if(matches.length === 0) { searchResults.classList.remove('show'); return; }
+
+  searchResults.innerHTML = '';
+  searchResults.classList.add('show');
+  matches.forEach(n => {
+    let item = document.createElement('div');
+    item.className = 'search-item';
+    item.innerHTML = `<span style="color:${TYPES[n.type].color}">●</span> ${n.label}`;
+    item.addEventListener('click', () => {
+      selectedNode = n;
+      showDetail(n);
+      searchResults.classList.remove('show');
+      searchInput.value = '';
+    });
+    searchResults.appendChild(item);
+  });
+});
+
+searchInput.addEventListener('keydown', e => {
+  if(e.key === 'Escape') { searchInput.value = ''; searchResults.classList.remove('show'); }
+});
+
+function highlightSearch(node) {
+  searchInput.value = node.label;
+  searchResults.classList.add('show');
+}
+function clearSearchHighlight() { searchResults.classList.remove('show'); }
+
+// --- Complexity slider ---
+let slider = document.getElementById('complexity-slider');
+let val = document.getElementById('complexity-val');
+slider.addEventListener('input', () => {
+  complexity = parseInt(slider.value);
+  val.textContent = complexity;
+  const rng = mulberry32(42);
+  graphData = generateCodebase(rng, complexity);
+  graphData.edges.forEach(e => {
+    graphData.nodes[e.from].connections++;
+    graphData.nodes[e.to].connections++;
+  });
+  // Reset particles
+  flowParticles = [];
+  for(let i=0;i<50;i++){
+    flowParticles.push({
+      edge: graphData.edges[Math.floor(Math.random()*graphData.edges.length)],
+      t: Math.random(), speed:0.003+Math.random()*0.006
+    });
+  }
+});
+
+// --- Init ---
+window.addEventListener('resize', resize);
+init();
+draw();
+</script>
+</body>
+</html>
